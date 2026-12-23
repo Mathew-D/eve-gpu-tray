@@ -22,6 +22,10 @@ A desktop notification fires when a client stays hot.
   cmdline — tokens are read in memory only, never logged or stored
 - Optional `~/.config/eve-gpu-poll/account-map` file for account → character
   name aliases (`account=name`, `#` comments allowed)
+- Hot threshold configurable via the tray menu (popup entry, saved to
+  `~/.config/eve-gpu-poll/config`), the config file directly
+  (`hot_threshold=30`), or the `EVE_GPU_HOT_THRESHOLD` env var
+- Version shown at the top of the tray menu
 - Whole-GPU busy % from `/sys/class/drm` (works unprivileged)
 - "Run diagnostic (15s)" menu item runs a full capture via the bundled
   Python script and shows the report in `zenity`
@@ -83,7 +87,8 @@ X-GNOME-Autostart-enabled=true
 ## Usage
 
 Run `eve-gpu-tray` in your session. Click the tray icon to run the 15s
-diagnostic capture; right-click for the menu (diagnostic, quit).
+diagnostic capture; right-click for the menu: version label, "Run
+diagnostic", "Hot threshold" (popup to set the red/notify %), and "Quit".
 
 ### CLI modes
 

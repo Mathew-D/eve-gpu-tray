@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 const POLL_SECS: u64 = 4;
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1250);
-const HOT_THRESHOLD: f64 = 30.0;
+const DEFAULT_HOT_THRESHOLD: f64 = 30.0;
 const HOT_STREAK_NEEDED: u32 = 2;
 const REAUTH_COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -213,6 +213,47 @@ fn jwt_account_name(cmdline: &[u8]) -> Option<String> {
         return json_string_field(&decoded, "name");
     }
     None
+}
+
+/// Optional settings from ~/.config/eve-gpu-poll/config (`key=value`,
+/// `#` comments). Env vars take precedence.
+fn config_value(key: &str) -> Option<String> {
+    let path = env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(".config/eve-gpu-poll/config");
+    let text = fs::read_to_string(path).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == key {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn hot_threshold() -> f64 {
+    env::var("EVE_GPU_HOT_THRESHOLD")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .or_else(|| config_value("hot_threshold").and_then(|s| s.parse::<f64>().ok()))
+        .unwrap_or(DEFAULT_HOT_THRESHOLD)
+}
+
+fn set_hot_threshold(v: f64) {
+    let path = env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(".config/eve-gpu-poll/config");
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let _ = fs::write(&path, format!("hot_threshold={}\n", v));
 }
 
 fn account_map() -> HashMap<String, String> {
@@ -622,6 +663,7 @@ struct State {
     authed: bool,
     poll_failing: bool,
     capture_pid: Option<u32>,
+    hot_threshold: f64,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -685,15 +727,17 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
             .collect();
         rows.sort_by(|a, b| b.pct.partial_cmp(&a.pct).unwrap_or(std::cmp::Ordering::Equal));
 
-        // hot detection: >=30% GFX for HOT_STREAK_NEEDED polls and dominant
+        // hot detection: top client >= threshold for HOT_STREAK_NEEDED polls
         {
             let mut st = state.lock().unwrap();
             st.authed = sampler.is_some();
             st.poll_failing = degraded;
+            let threshold = hot_threshold();
+            st.hot_threshold = threshold;
             let is_hot = rows
                 .first()
                 .and_then(|t| t.pct)
-                .map(|p| p >= HOT_THRESHOLD)
+                .map(|p| p >= threshold)
                 .unwrap_or(false);
             if is_hot {
                 st.streak += 1;
@@ -842,7 +886,28 @@ impl Tray for EveTray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let s1 = self.state.clone();
         let s2 = self.state.clone();
+        let s3 = self.state.clone();
+        let hot_label = {
+            let st = self.state.lock().unwrap();
+            let t = if st.hot_threshold > 0.0 {
+                st.hot_threshold
+            } else {
+                DEFAULT_HOT_THRESHOLD
+            };
+            format!("Hot threshold: {}%", t as u32)
+        };
         vec![
+            MenuItem::Standard(StandardItem {
+                label: format!("eve-gpu-tray v{}", env!("CARGO_PKG_VERSION")),
+                enabled: false,
+                visible: true,
+                icon_name: String::new(),
+                icon_data: Vec::new(),
+                shortcut: Vec::new(),
+                disposition: Disposition::Normal,
+                activate: Box::new(|_| {}),
+            }),
+            MenuItem::Separator,
             MenuItem::Standard(StandardItem {
                 label: "Run diagnostic (15s)".into(),
                 enabled: true,
@@ -853,6 +918,57 @@ impl Tray for EveTray {
                 disposition: Disposition::Normal,
                 activate: Box::new(move |_t| {
                     run_capture(s1.clone());
+                }),
+            }),
+            MenuItem::Standard(StandardItem {
+                label: hot_label,
+                enabled: true,
+                visible: true,
+                icon_name: String::new(),
+                icon_data: Vec::new(),
+                shortcut: Vec::new(),
+                disposition: Disposition::Normal,
+                activate: Box::new(move |_t| {
+                    let s = s3.clone();
+                    thread::spawn(move || {
+                        let Some(zen) = find_tool(&["zenity"]) else {
+                            notify("EVE GPU", "zenity not found; set hot_threshold in ~/.config/eve-gpu-poll/config");
+                            return;
+                        };
+                        let cur = s
+                            .lock()
+                            .map(|st| {
+                                if st.hot_threshold > 0.0 {
+                                    st.hot_threshold
+                                } else {
+                                    DEFAULT_HOT_THRESHOLD
+                                }
+                            })
+                            .unwrap_or(DEFAULT_HOT_THRESHOLD);
+                        let out = Command::new(zen)
+                            .args([
+                                "--entry",
+                                "--title=EVE GPU",
+                                "--text=Hot threshold (%)",
+                                "--entry-text",
+                            ])
+                            .arg(format!("{}", cur as u32))
+                            .output();
+                        let Ok(out) = out else { return };
+                        if !out.status.success() {
+                            return; // cancelled
+                        }
+                        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        match text.parse::<f64>() {
+                            Ok(v) if (1.0..=100.0).contains(&v) => {
+                                set_hot_threshold(v);
+                                if let Ok(mut st) = s.lock() {
+                                    st.hot_threshold = v;
+                                }
+                            }
+                            _ => notify("EVE GPU", "Invalid hot threshold (1-100)"),
+                        }
+                    });
                 }),
             }),
             MenuItem::Separator,
