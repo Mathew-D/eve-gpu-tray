@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=EVE GPU Tray
+Comment=Per-client GPU monitor for EVE Online
+Exec=eve-gpu-tray
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Utility;
+Keywords=EVE;GPU;monitor;tray;
+StartupNotify=false

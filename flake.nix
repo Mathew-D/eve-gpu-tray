@@ -23,10 +23,11 @@
 
         installPhase = ''
           runHook preInstall
-          mkdir -p $out/bin $out/share/eve-gpu-tray
+          mkdir -p $out/bin $out/share/eve-gpu-tray $out/share/applications
           cp target/x86_64-unknown-linux-gnu/release/eve-gpu-tray $out/bin/eve-gpu-tray-bin
           cp scripts/eve-gpu-poll.py scripts/eve-gpu-diagnostic.py \
             $out/share/eve-gpu-tray/
+          cp eve-gpu-tray.desktop $out/share/applications/eve-gpu-tray.desktop
           makeWrapper $out/bin/eve-gpu-tray-bin $out/bin/eve-gpu-tray \
             --set EVE_GPU_HOME $out/share/eve-gpu-tray
           runHook postInstall

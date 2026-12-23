@@ -1,4 +1,3 @@
-About eve-gpu-tray
 ==================
 
 EVE GPU Tray is a lightweight system-tray monitor for per-client GPU
