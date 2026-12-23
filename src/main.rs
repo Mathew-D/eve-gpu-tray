@@ -690,14 +690,10 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
             let mut st = state.lock().unwrap();
             st.authed = sampler.is_some();
             st.poll_failing = degraded;
-            let second = rows.get(1).and_then(|r| r.pct);
             let is_hot = rows
                 .first()
                 .and_then(|t| t.pct)
-                .map(|p| {
-                    p >= HOT_THRESHOLD
-                        && second.map(|q| p >= q * 1.4).unwrap_or(true)
-                })
+                .map(|p| p >= HOT_THRESHOLD)
                 .unwrap_or(false);
             if is_hot {
                 st.streak += 1;
