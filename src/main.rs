@@ -792,22 +792,6 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
                             "EVE GPU",
                             &format!("{} at {:.0}% GFX", r.name, p),
                         );
-                        // zenity popup: immediate window, bypasses the
-                        // notification daemon's delay
-                        let (n, pct, thr) =
-                            (r.name.clone(), p, threshold as u32);
-                        thread::spawn(move || {
-                            if let Some(zen) = find_tool(&["zenity"]) {
-                                let _ = Command::new(zen)
-                                    .args(["--info", "--title=EVE GPU Alert"])
-                                    .arg(format!(
-                                        "{} is at {:.0}% GFX\n(hot threshold: {}%)",
-                                        n, pct, thr
-                                    ))
-                                    .args(["--timeout=60"])
-                                    .status();
-                            }
-                        });
                     }
                 }
             }
@@ -1163,6 +1147,21 @@ fn main() {
     }
     if let Some(pos) = args.iter().position(|a| a == "--sample") {
         std::process::exit(sample_mode(&args[pos + 1..]));
+    }
+    if args.iter().any(|a| a == "--selftest") {
+        for tool in ["notify-send", "zenity", "pkexec", "sudo", "python3"] {
+            println!(
+                "{} -> {:?}",
+                tool,
+                find_tool(&[tool]).map(|p| p.display().to_string())
+            );
+        }
+        println!("PATH={:?}", env::var("PATH"));
+        println!(
+            "/usr/bin/notify-send is_file={}",
+            Path::new("/usr/bin/notify-send").is_file()
+        );
+        return;
     }
     if args.iter().any(|a| a == "--clients") {
         for (pid, name) in find_eve_clients() {
