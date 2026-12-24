@@ -130,13 +130,15 @@ fn notify_opts(title: &str, body: &str, urgent: bool) {
             c.args(["-u", "critical", "-t", "30000"]);
         }
         match c.output() {
-            Ok(o) if !o.status.success() => debug_log(&format!(
-                "notify-send failed: {}",
+            Ok(o) => debug_log(&format!(
+                "notify-send exit={:?} stderr={}",
+                o.status.code(),
                 String::from_utf8_lossy(&o.stderr).trim()
             )),
             Err(e) => debug_log(&format!("notify-send spawn failed: {e}")),
-            _ => {}
         }
+    } else {
+        debug_log("notify-send not found in PATH or fallbacks");
     }
 }
 
@@ -790,6 +792,22 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
                             "EVE GPU",
                             &format!("{} at {:.0}% GFX", r.name, p),
                         );
+                        // zenity popup: immediate window, bypasses the
+                        // notification daemon's delay
+                        let (n, pct, thr) =
+                            (r.name.clone(), p, threshold as u32);
+                        thread::spawn(move || {
+                            if let Some(zen) = find_tool(&["zenity"]) {
+                                let _ = Command::new(zen)
+                                    .args(["--info", "--title=EVE GPU Alert"])
+                                    .arg(format!(
+                                        "{} is at {:.0}% GFX\n(hot threshold: {}%)",
+                                        n, pct, thr
+                                    ))
+                                    .args(["--timeout=60"])
+                                    .status();
+                            }
+                        });
                     }
                 }
             }
