@@ -114,9 +114,22 @@ fn debug_log(msg: &str) {
 }
 
 fn notify(title: &str, body: &str) {
+    notify_opts(title, body, false);
+}
+
+fn notify_urgent(title: &str, body: &str) {
+    notify_opts(title, body, true);
+}
+
+fn notify_opts(title: &str, body: &str, urgent: bool) {
     if let Some(ns) = find_tool(&["notify-send"]) {
-        let _ = Command::new(ns)
-            .args([title, body])
+        let mut c = Command::new(ns);
+        c.arg(title).arg(body);
+        if urgent {
+            // critical urgency + 30s display so it isn't missed
+            c.args(["-u", "critical", "-t", "30000"]);
+        }
+        let _ = c
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -769,7 +782,7 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
                     if !alerted.contains(&r.pid) {
                         alerted.insert(r.pid);
                         debug_log(&format!("HOT alert: {} {:.0}%", r.name, p));
-                        notify(
+                        notify_urgent(
                             "EVE GPU",
                             &format!("{} at {:.0}% GFX", r.name, p),
                         );
