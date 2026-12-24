@@ -129,10 +129,14 @@ fn notify_opts(title: &str, body: &str, urgent: bool) {
             // critical urgency + 30s display so it isn't missed
             c.args(["-u", "critical", "-t", "30000"]);
         }
-        let _ = c
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        match c.output() {
+            Ok(o) if !o.status.success() => debug_log(&format!(
+                "notify-send failed: {}",
+                String::from_utf8_lossy(&o.stderr).trim()
+            )),
+            Err(e) => debug_log(&format!("notify-send spawn failed: {e}")),
+            _ => {}
+        }
     }
 }
 
@@ -1123,6 +1127,17 @@ fn run_capture(state: Shared) {
 // ---------------------------------------------------------------------------
 
 fn main() {
+    // ksni/zbus finds the session bus via $XDG_RUNTIME_DIR even without this
+    // var, but libnotify (notify-send) requires it explicitly.
+    if env::var("DBUS_SESSION_BUS_ADDRESS").is_err() {
+        if let Ok(rt) = env::var("XDG_RUNTIME_DIR") {
+            env::set_var(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}/bus", rt),
+            );
+        }
+    }
+
     // privileged sampler mode: `eve-gpu-tray --sample <pid>... [--pdev BDF]`
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "--serve") {
