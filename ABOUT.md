@@ -4,7 +4,7 @@ EVE GPU Tray is a lightweight system-tray monitor for per-client GPU
 utilization in EVE Online.
 
 eve-gpu-tray watches every running EVE client (exefile.exe) and shows each
-client's GPU engine usage and VRAM in the tray tooltip, with a color-coded
+client's GPU engine usage in the tray tooltip, with a color-coded
 icon: green when everything is cool, orange when it needs attention
 (unauthenticated or poll failing), red when a toon is running hot
 (>=30% GFX), and blue when idle. A desktop notification fires when a client
@@ -29,7 +29,7 @@ Optional extras
 - A 15-second full diagnostic capture (Python script) from the tray menu,
   displayed in zenity.
 
-Version 1.0.0
+Version 1.1.0
 Author: Mathew-D
 License: MIT
 Repository: eve-gpu-tray

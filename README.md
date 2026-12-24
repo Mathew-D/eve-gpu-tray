@@ -6,7 +6,7 @@ A lightweight system-tray monitor for **per-client GPU utilization** in
 packaged with a Nix flake.
 
 It watches every running `exefile.exe` EVE client and shows each client's GPU
-engine usage and VRAM in the tray tooltip, plus a color-coded icon:
+engine usage in the tray tooltip, plus a color-coded icon:
 
 - **Green** — all clients cool
 - **Orange** — unauthenticated, poll failing, or no data
@@ -17,7 +17,7 @@ A desktop notification fires when a client stays hot.
 
 ## Features
 
-- Per-client GFX engine % and VRAM (MiB), refreshed every ~4s
+- Per-client GFX engine %, refreshed every ~4s
 - Character/account names decoded from the `/ssoToken` JWT in each client's
   cmdline — tokens are read in memory only, never logged or stored
 - Optional `~/.config/eve-gpu-poll/account-map` file for account → character
@@ -25,6 +25,8 @@ A desktop notification fires when a client stays hot.
 - Hot threshold configurable via the tray menu (popup entry, saved to
   `~/.config/eve-gpu-poll/config`), the config file directly
   (`hot_threshold=30`), or the `EVE_GPU_HOT_THRESHOLD` env var
+- Notification timeout configurable the same way (`notify_timeout=10`
+  seconds, `EVE_GPU_NOTIFY_TIMEOUT` env var, tray menu popup)
 - Version shown at the top of the tray menu
 - Whole-GPU busy % from `/sys/class/drm` (works unprivileged)
 - "Run diagnostic (15s)" menu item runs a full capture via the bundled
@@ -36,7 +38,7 @@ A desktop notification fires when a client stays hot.
 Everything is in-process — no Python in the poll path.
 
 - **Unprivileged (default):** tray icon, overall GPU busy %, client names.
-  Per-client GFX/VRAM show `—`.
+  Per-client GFX% shows `—`.
 - **Privileged:** on first detection of EVE clients, the tray re-executes
   *itself* as `eve-gpu-tray --serve` via `pkexec` (native polkit prompt) or
   `sudo -n` fallback. The child reads `/proc/<pid>/fdinfo` engine counters
@@ -88,7 +90,8 @@ X-GNOME-Autostart-enabled=true
 
 Run `eve-gpu-tray` in your session. Click the tray icon to run the 15s
 diagnostic capture; right-click for the menu: version label, "Run
-diagnostic", "Hot threshold" (popup to set the red/notify %), and "Quit".
+diagnostic", "Hot threshold" and "Notify timeout" (popups to set the
+red/notify % and notification display time), and "Quit".
 
 ### CLI modes
 

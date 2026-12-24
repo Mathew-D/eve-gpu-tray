@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 const POLL_SECS: u64 = 4;
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1250);
 const DEFAULT_HOT_THRESHOLD: f64 = 30.0;
+const DEFAULT_NOTIFY_TIMEOUT: f64 = 10.0; // seconds
 const HOT_STREAK_NEEDED: u32 = 2;
 const REAUTH_COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -124,10 +125,12 @@ fn notify_urgent(title: &str, body: &str) {
 fn notify_opts(title: &str, body: &str, urgent: bool) {
     if let Some(ns) = find_tool(&["notify-send"]) {
         let mut c = Command::new(ns);
-        c.arg(title).arg(body);
+        c.arg(title)
+            .arg(body)
+            .arg("-t")
+            .arg(((notify_timeout_secs() * 1000.0) as u64).to_string());
         if urgent {
-            // critical urgency + 30s display so it isn't missed
-            c.args(["-u", "critical", "-t", "30000"]);
+            c.args(["-u", "critical"]);
         }
         match c.output() {
             Ok(o) => debug_log(&format!(
@@ -264,15 +267,46 @@ fn hot_threshold() -> f64 {
         .unwrap_or(DEFAULT_HOT_THRESHOLD)
 }
 
-fn set_hot_threshold(v: f64) {
+/// Set `key=value` in ~/.config/eve-gpu-poll/config, preserving other keys.
+fn save_config(key: &str, v: f64) {
     let path = env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()
         .join(".config/eve-gpu-poll/config");
+    let mut lines: Vec<String> = fs::read_to_string(&path)
+        .map(|t| t.lines().map(String::from).collect())
+        .unwrap_or_default();
+    let prefix = format!("{}=", key);
+    let newline = format!("{}={}", key, v);
+    let mut replaced = false;
+    for l in lines.iter_mut() {
+        let t = l.trim_start();
+        if !t.starts_with('#') && t.starts_with(&prefix) {
+            *l = newline.clone();
+            replaced = true;
+        }
+    }
+    if !replaced {
+        lines.push(newline);
+    }
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    let _ = fs::write(&path, format!("hot_threshold={}\n", v));
+    let _ = fs::write(&path, format!("{}\n", lines.join("\n")));
+}
+
+fn set_hot_threshold(v: f64) {
+    save_config("hot_threshold", v);
+}
+
+fn notify_timeout_secs() -> f64 {
+    env::var("EVE_GPU_NOTIFY_TIMEOUT")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .or_else(|| {
+            config_value("notify_timeout").and_then(|s| s.parse::<f64>().ok())
+        })
+        .unwrap_or(DEFAULT_NOTIFY_TIMEOUT)
 }
 
 fn account_map() -> HashMap<String, String> {
@@ -684,6 +718,7 @@ struct State {
     poll_failing: bool,
     capture_pid: Option<u32>,
     hot_threshold: f64,
+    notify_timeout: f64,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -762,6 +797,7 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
             st.poll_failing = degraded;
             let threshold = hot_threshold();
             st.hot_threshold = threshold;
+            st.notify_timeout = notify_timeout_secs();
 
             let mut heat = std::mem::take(&mut st.heat);
             let mut alerted = std::mem::take(&mut st.alerted);
@@ -940,14 +976,23 @@ impl Tray for EveTray {
         let s1 = self.state.clone();
         let s2 = self.state.clone();
         let s3 = self.state.clone();
-        let hot_label = {
+        let s4 = self.state.clone();
+        let (hot_label, notify_label) = {
             let st = self.state.lock().unwrap();
             let t = if st.hot_threshold > 0.0 {
                 st.hot_threshold
             } else {
                 DEFAULT_HOT_THRESHOLD
             };
-            format!("Hot threshold: {}%", t as u32)
+            let n = if st.notify_timeout > 0.0 {
+                st.notify_timeout
+            } else {
+                DEFAULT_NOTIFY_TIMEOUT
+            };
+            (
+                format!("Hot threshold: {}%", t as u32),
+                format!("Notify timeout: {}s", n as u32),
+            )
         };
         vec![
             MenuItem::Standard(StandardItem {
@@ -984,10 +1029,6 @@ impl Tray for EveTray {
                 activate: Box::new(move |_t| {
                     let s = s3.clone();
                     thread::spawn(move || {
-                        let Some(zen) = find_tool(&["zenity"]) else {
-                            notify("EVE GPU", "zenity not found; set hot_threshold in ~/.config/eve-gpu-poll/config");
-                            return;
-                        };
                         let cur = s
                             .lock()
                             .map(|st| {
@@ -998,28 +1039,52 @@ impl Tray for EveTray {
                                 }
                             })
                             .unwrap_or(DEFAULT_HOT_THRESHOLD);
-                        let out = Command::new(zen)
-                            .args([
-                                "--entry",
-                                "--title=EVE GPU",
-                                "--text=Hot threshold (%)",
-                                "--entry-text",
-                            ])
-                            .arg(format!("{}", cur as u32))
-                            .output();
-                        let Ok(out) = out else { return };
-                        if !out.status.success() {
-                            return; // cancelled
+                        let Some(v) = prompt_number("Hot threshold (%)", cur) else {
+                            return;
+                        };
+                        if !(1.0..=100.0).contains(&v) {
+                            notify("EVE GPU", "Invalid hot threshold (1-100)");
+                            return;
                         }
-                        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                        match text.parse::<f64>() {
-                            Ok(v) if (1.0..=100.0).contains(&v) => {
-                                set_hot_threshold(v);
-                                if let Ok(mut st) = s.lock() {
-                                    st.hot_threshold = v;
+                        set_hot_threshold(v);
+                        if let Ok(mut st) = s.lock() {
+                            st.hot_threshold = v;
+                        }
+                    });
+                }),
+            }),
+            MenuItem::Standard(StandardItem {
+                label: notify_label,
+                enabled: true,
+                visible: true,
+                icon_name: String::new(),
+                icon_data: Vec::new(),
+                shortcut: Vec::new(),
+                disposition: Disposition::Normal,
+                activate: Box::new(move |_t| {
+                    let s = s4.clone();
+                    thread::spawn(move || {
+                        let cur = s
+                            .lock()
+                            .map(|st| {
+                                if st.notify_timeout > 0.0 {
+                                    st.notify_timeout
+                                } else {
+                                    DEFAULT_NOTIFY_TIMEOUT
                                 }
-                            }
-                            _ => notify("EVE GPU", "Invalid hot threshold (1-100)"),
+                            })
+                            .unwrap_or(DEFAULT_NOTIFY_TIMEOUT);
+                        let Some(v) = prompt_number("Notification timeout (seconds)", cur)
+                        else {
+                            return;
+                        };
+                        if !(1.0..=300.0).contains(&v) {
+                            notify("EVE GPU", "Invalid timeout (1-300 s)");
+                            return;
+                        }
+                        save_config("notify_timeout", v);
+                        if let Ok(mut st) = s.lock() {
+                            st.notify_timeout = v;
                         }
                     });
                 }),
@@ -1048,6 +1113,35 @@ impl Tray for EveTray {
             }),
         ]
     }
+}
+
+/// zenity --entry prompt; returns the parsed number, or None on cancel.
+fn prompt_number(prompt: &str, current: f64) -> Option<f64> {
+    let Some(zen) = find_tool(&["zenity"]) else {
+        notify(
+            "EVE GPU",
+            "zenity not found; edit ~/.config/eve-gpu-poll/config",
+        );
+        return None;
+    };
+    let out = Command::new(zen)
+        .args([
+            "--entry",
+            "--title=EVE GPU",
+            "--text",
+            prompt,
+            "--entry-text",
+        ])
+        .arg(format!("{}", current))
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse::<f64>()
+        .ok()
 }
 
 // ---------------------------------------------------------------------------

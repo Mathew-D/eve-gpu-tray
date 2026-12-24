@@ -10,12 +10,12 @@
       rustPlatform = pkgs.rustPlatform;
       cargoDeps = rustPlatform.fetchCargoVendor {
         src = pkgs.lib.cleanSource ./.;
-        hash = "sha256-offmoAkpLVxG+cvR6LW5S3Oi8HXTs/VhWWSJ1gt2tyg=";
+        hash = "sha256-Mz52oseh8mxdM9nSpFMw7g69WSh/QmhWqGPMumG3xRc=";
       };
     in {
       packages.${system}.default = rustPlatform.buildRustPackage {
         pname = "eve-gpu-tray";
-        version = "1.0.0";
+        version = "1.1.0";
         src = pkgs.lib.cleanSource ./.;
         cargoDeps = cargoDeps;
 
