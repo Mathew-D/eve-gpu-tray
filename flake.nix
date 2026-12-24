@@ -29,7 +29,15 @@
             $out/share/eve-gpu-tray/
           cp eve-gpu-tray.desktop $out/share/applications/eve-gpu-tray.desktop
           makeWrapper $out/bin/eve-gpu-tray-bin $out/bin/eve-gpu-tray \
-            --set EVE_GPU_HOME $out/share/eve-gpu-tray
+            --set EVE_GPU_HOME $out/share/eve-gpu-tray \
+            --prefix PATH : ${pkgs.lib.makeBinPath [
+              pkgs.libnotify      # notify-send
+              pkgs.zenity         # alert popup + report viewer
+              pkgs.polkit         # pkexec: polkit auth for sampler
+              pkgs.sudo           # fallback privilege path
+              pkgs.python3        # diagnostic capture script
+              pkgs.procps         # kill (quit cleanup)
+            ]}
           runHook postInstall
         '';
       };
