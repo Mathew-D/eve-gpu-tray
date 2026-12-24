@@ -697,6 +697,11 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
                 let pids: Vec<u32> = clients.iter().map(|(p, _)| *p).collect();
                 match s.sample(&pids, pdev.as_deref()) {
                     Some(rows_out) => {
+                        let summary: Vec<String> = rows_out
+                            .iter()
+                            .map(|(p, pc, _)| format!("{}={:.0}%", p, pc))
+                            .collect();
+                        debug_log(&format!("sample ok: {}", summary.join(" ")));
                         for (pid, pct, vram) in rows_out {
                             stats.insert(pid, (pct, vram));
                         }
@@ -763,6 +768,7 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
                     any_hot = true;
                     if !alerted.contains(&r.pid) {
                         alerted.insert(r.pid);
+                        debug_log(&format!("HOT alert: {} {:.0}%", r.name, p));
                         notify(
                             "EVE GPU",
                             &format!("{} at {:.0}% GFX", r.name, p),
@@ -888,13 +894,23 @@ impl Tray for EveTray {
     fn x_ayatana_label(&self) -> String {
         let st = self.state.lock().unwrap();
         match st.busy {
+            Some(b) if st.hot => format!("GPU {:.0}% !", b),
             Some(b) => format!("GPU {:.0}%", b),
             None => String::new(),
         }
     }
 
     fn status(&self) -> Status {
-        Status::Active
+        let st = self.state.lock().unwrap();
+        if st.hot {
+            Status::NeedsAttention
+        } else {
+            Status::Active
+        }
+    }
+
+    fn attention_icon_pixmap(&self) -> Vec<Icon> {
+        circle_icon((0xd9, 0x53, 0x4f)) // red — shown in attention state
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
