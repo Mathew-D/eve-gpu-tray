@@ -647,6 +647,7 @@ fn spawn_sampler() -> Option<Sampler> {
 
 #[derive(Clone)]
 struct Toon {
+    pid: u32,
     name: String,
     pct: Option<f64>,
     #[allow(dead_code)]
@@ -658,8 +659,8 @@ struct State {
     rows: Vec<Toon>,
     busy: Option<f64>,
     hot: bool,
-    notified: bool,
-    streak: u32,
+    heat: HashMap<u32, u32>,
+    alerted: HashSet<u32>,
     authed: bool,
     poll_failing: bool,
     capture_pid: Option<u32>,
@@ -719,6 +720,7 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
                     .map(|(p, v)| (Some(*p), Some(*v)))
                     .unwrap_or((None, None));
                 Toon {
+                    pid: *pid,
                     name: name.clone(),
                     pct,
                     vram,
@@ -727,34 +729,50 @@ fn poll_loop(state: Shared, handle: ksni::blocking::Handle<EveTray>) {
             .collect();
         rows.sort_by(|a, b| b.pct.partial_cmp(&a.pct).unwrap_or(std::cmp::Ordering::Equal));
 
-        // hot detection: top client >= threshold for HOT_STREAK_NEEDED polls
+        // per-toon hot tracking: heat rises while >= threshold, decays on
+        // dips (one sub-threshold sample doesn't reset). Alert once per toon
+        // per hot episode; icon goes red while any toon is hot.
         {
             let mut st = state.lock().unwrap();
             st.authed = sampler.is_some();
             st.poll_failing = degraded;
             let threshold = hot_threshold();
             st.hot_threshold = threshold;
-            let is_hot = rows
-                .first()
-                .and_then(|t| t.pct)
-                .map(|p| p >= threshold)
-                .unwrap_or(false);
-            if is_hot {
-                st.streak += 1;
-                st.hot = true;
-                if st.streak >= HOT_STREAK_NEEDED && !st.notified {
-                    st.notified = true;
-                    let t = rows.first().unwrap();
-                    notify(
-                        "EVE GPU",
-                        &format!("{} at {:.0}% GFX", t.name, t.pct.unwrap_or(0.0)),
-                    );
+
+            let mut heat = std::mem::take(&mut st.heat);
+            let mut alerted = std::mem::take(&mut st.alerted);
+            let current: HashSet<u32> = rows.iter().map(|r| r.pid).collect();
+            heat.retain(|p, _| current.contains(p));
+            alerted.retain(|p| current.contains(p));
+
+            let mut any_hot = false;
+            for r in &rows {
+                let Some(p) = r.pct else { continue };
+                if p >= threshold {
+                    let e = heat.entry(r.pid).or_insert(0);
+                    *e = (*e + 1).min(10);
+                } else {
+                    let e = heat.entry(r.pid).or_insert(0);
+                    *e = e.saturating_sub(1);
+                    if *e == 0 {
+                        heat.remove(&r.pid);
+                        alerted.remove(&r.pid);
+                    }
                 }
-            } else {
-                st.streak = 0;
-                st.notified = false;
-                st.hot = false;
+                if heat.get(&r.pid).copied().unwrap_or(0) >= HOT_STREAK_NEEDED {
+                    any_hot = true;
+                    if !alerted.contains(&r.pid) {
+                        alerted.insert(r.pid);
+                        notify(
+                            "EVE GPU",
+                            &format!("{} at {:.0}% GFX", r.name, p),
+                        );
+                    }
+                }
             }
+            st.heat = heat;
+            st.alerted = alerted;
+            st.hot = any_hot;
             st.rows = rows;
             st.busy = busy;
         }
