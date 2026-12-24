@@ -33,10 +33,11 @@
             --prefix PATH : ${pkgs.lib.makeBinPath [
               pkgs.libnotify      # notify-send
               pkgs.zenity         # alert popup + report viewer
-              pkgs.polkit         # pkexec: polkit auth for sampler
-              pkgs.sudo           # fallback privilege path
               pkgs.python3        # diagnostic capture script
               pkgs.procps         # kill (quit cleanup)
+              # NOTE: pkexec/sudo intentionally NOT included — nix store
+              # binaries aren't setuid; NixOS provides working setuid
+              # wrappers at /run/wrappers/bin and /usr/bin instead.
             ]}
           runHook postInstall
         '';
